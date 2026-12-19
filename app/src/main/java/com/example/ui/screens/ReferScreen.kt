@@ -64,6 +64,7 @@ fun ReferScreen(
     val user = data.user ?: return
     val context = LocalContext.current
     val referralLink = Formatters.buildReferralLink(user.referralCode)
+    val directAppLink = Formatters.buildCustomSchemeReferralLink(user.referralCode)
     val commissionText = Formatters.formatTaka(data.settings.referralCommissionPaisa)
     val thresholdText = Formatters.formatTaka(data.settings.referralThresholdPaisa)
 
@@ -209,13 +210,34 @@ fun ReferScreen(
                                     type = "text/plain"
                                     putExtra(
                                         Intent.EXTRA_TEXT,
-                                        "Join TAKA Earnings with my code ${user.referralCode} and earn daily Taka rewards! $referralLink"
+                                        "Join TAKA Earnings and earn daily Taka rewards!\n\nOpen Invite Link:\n$referralLink\n\nReferral Code: ${user.referralCode}"
                                     )
                                 }
                                 context.startActivity(Intent.createChooser(sendIntent, "Share Referral Link"))
                             },
                             modifier = Modifier.weight(1f),
                             testTag = "share_referral_button"
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            copyToClipboard(context, "Direct App Link", directAppLink)
+                            onMessage("Direct app link copied: $directAppLink")
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("copy_direct_app_link_button")
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Copy Direct App Link ($directAppLink)",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

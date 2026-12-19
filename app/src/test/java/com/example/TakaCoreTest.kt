@@ -91,6 +91,23 @@ class TakaCoreTest {
             "OPEN9999",
             Formatters.extractReferralCodeFromUrl("takaearnings://open?code=open9999")
         )
+        assertEquals(
+            "GHREF777",
+            Formatters.extractReferralCodeFromUrl(
+                "https://kamolsen1982-pixel.github.io/taka-earnings/referral/?code=ghref777"
+            )
+        )
+        assertEquals(
+            "GHPATH88",
+            Formatters.extractReferralCodeFromUrl(
+                "https://kamolsen1982-pixel.github.io/taka-earnings/ref/ghpath88"
+            )
+        )
+        assertEquals(
+            "https://kamolsen1982-pixel.github.io/taka-earnings/referral/?code=TAKA9999",
+            Formatters.buildReferralLink("taka9999")
+        )
+        assertNull(Formatters.extractReferralCodeFromUrl("https://kamolsen1982-pixel.github.io/other-repo/?code=TAKA1234"))
         assertNull(Formatters.extractReferralCodeFromUrl("https://evil.example.com/ref/TAKA1234"))
         assertNull(Formatters.extractReferralCodeFromUrl("https://takaearnings.app/ref/ab"))
         assertNull(Formatters.extractReferralCodeFromUrl("https://takaearnings.app/ref/bad<script>"))

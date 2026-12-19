@@ -45,6 +45,21 @@
                     android:pathPrefix="/referral" />
             </intent-filter>
 
+            <!-- GitHub Pages referral landing page links -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="kamolsen1982-pixel.github.io"
+                    android:pathPrefix="/taka-earnings/referral" />
+                <data
+                    android:scheme="https"
+                    android:host="kamolsen1982-pixel.github.io"
+                    android:pathPrefix="/taka-earnings/ref" />
+            </intent-filter>
+
             <!-- Custom scheme fallback for direct app opening from landing page / browsers -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

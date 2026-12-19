@@ -14,6 +14,8 @@ object Formatters {
     private val referralCodeRegex = Regex("^[A-Z0-9]{4,20}$")
 
     const val REFERRAL_HOST = "takaearnings.app"
+    const val GITHUB_PAGES_HOST = "kamolsen1982-pixel.github.io"
+    const val GITHUB_PAGES_REPO_PREFIX = "/taka-earnings"
     const val REFERRAL_SCHEME = "takaearnings"
 
     fun formatTaka(paisa: Long, showPlus: Boolean = false): String {
@@ -115,9 +117,17 @@ object Formatters {
             .filter { it.isNotBlank() }
 
         val isWebReferral = (scheme == "https" || scheme == "http") &&
-            (host == REFERRAL_HOST || host == "www.$REFERRAL_HOST")
+            (host == REFERRAL_HOST || host == "www.$REFERRAL_HOST" || host == GITHUB_PAGES_HOST)
         val isCustomReferral = scheme == REFERRAL_SCHEME && (host == "ref" || host == "open" || host == "register")
         if (!isWebReferral && !isCustomReferral) return null
+
+        // For GitHub Pages host, ensure the link belongs to this app's repo path
+        if (host == GITHUB_PAGES_HOST) {
+            val rawPath = uri.rawPath.orEmpty().lowercase(Locale.US)
+            if (rawPath != GITHUB_PAGES_REPO_PREFIX && !rawPath.startsWith("$GITHUB_PAGES_REPO_PREFIX/")) {
+                return null
+            }
+        }
 
         // Check query parameters first (?ref=CODE or ?code=CODE)
         val rawQuery = uri.rawQuery.orEmpty()
@@ -139,9 +149,11 @@ object Formatters {
             return sanitizeReferralCode(decodeQueryComponent(pathSegments.first()))
         }
         if (isWebReferral && pathSegments.size >= 2) {
-            val prefix = pathSegments[0].lowercase(Locale.US)
-            if (prefix == "ref" || prefix == "referral") {
-                return sanitizeReferralCode(decodeQueryComponent(pathSegments[1]))
+            for (i in 0 until pathSegments.lastIndex) {
+                val prefix = pathSegments[i].lowercase(Locale.US)
+                if (prefix == "ref" || prefix == "referral") {
+                    sanitizeReferralCode(decodeQueryComponent(pathSegments[i + 1]))?.let { return it }
+                }
             }
         }
 
@@ -155,7 +167,8 @@ object Formatters {
     }
 
     fun buildReferralLink(code: String): String {
-        return "https://$REFERRAL_HOST/ref/${code.trim().uppercase(Locale.US)}"
+        val clean = code.trim().uppercase(Locale.US)
+        return "https://$GITHUB_PAGES_HOST$GITHUB_PAGES_REPO_PREFIX/referral/?code=$clean"
     }
 
     fun buildCustomSchemeReferralLink(code: String): String {
