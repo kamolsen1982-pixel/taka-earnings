@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">TAKA Earnings</string>
+    <string name="tagline">Complete tasks, invite friends, withdraw in Taka</string>
+    <string name="currency_symbol">৳</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_tasks">Tasks</string>
+    <string name="nav_withdraw">Withdraw</string>
+    <string name="nav_refer">Refer</string>
+    <string name="nav_profile">Profile</string>
+    <string name="nav_ranks">Ranks</string>
+    <string name="cd_app_logo">TAKA Earnings logo</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_copy_code">Copy referral code</string>
+    <string name="cd_share_link">Share referral link</string>
+    <string name="cd_toggle_password">Toggle password visibility</string>
+    <string name="cd_hero_banner">TAKA Earnings wallet banner</string>
+    <string name="cd_refer_banner">Invite friends and earn Taka rewards</string>
+    <string name="cd_empty_illustration">Nothing here yet</string>
+</resources>
