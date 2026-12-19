@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.database.sqlite.SQLiteConstraintException
 import androidx.room.withTransaction
 import com.example.data.local.AdminConfig
+import com.example.data.local.AdminNotificationEntity
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.CreditedTaskRewardEntity
 import com.example.data.local.DailyBonusClaimEntity
@@ -46,6 +47,7 @@ class TakaRepository(
     private val withdrawalDao = db.withdrawalDao()
     private val txDao = db.transactionDao()
     private val settingsDao = db.settingsDao()
+    private val notificationDao = db.notificationDao()
 
     val settingsFlow: Flow<AppSettingsEntity> = settingsDao.observeSettings()
         .map { it ?: AppSettingsEntity() }
@@ -60,6 +62,8 @@ class TakaRepository(
     val allReferralPayoutsFlow: Flow<List<ReferralPayoutEntity>> = ledgerDao.observeAllReferralPayouts()
     val leaderboardUsersFlow: Flow<List<UserEntity>> = userDao.observeNonAdminUsersForLeaderboard()
     val totalDailyBonusClaimsFlow: Flow<Int> = bonusDao.observeTotalClaimsCount()
+    val activeNotificationsFlow: Flow<List<AdminNotificationEntity>> = notificationDao.observeActive()
+    val allNotificationsFlow: Flow<List<AdminNotificationEntity>> = notificationDao.observeAll()
 
     fun observeUser(userId: Long): Flow<UserEntity?> = userDao.observeById(userId)
     fun observeUserSubmissions(userId: Long): Flow<List<TaskSubmissionEntity>> = submissionDao.observeForUser(userId)
@@ -101,6 +105,16 @@ class TakaRepository(
             sessionDao.deleteByToken(token)
         }
         sessionStore.clear()
+    }
+
+    fun savePendingReferralCode(code: String) {
+        Formatters.sanitizeReferralCode(code)?.let { sessionStore.savePendingReferralCode(it) }
+    }
+
+    fun getPendingReferralCode(): String? = Formatters.sanitizeReferralCode(sessionStore.getPendingReferralCode())
+
+    fun clearPendingReferralCode() {
+        sessionStore.clearPendingReferralCode()
     }
 
     suspend fun registerUser(
@@ -160,6 +174,8 @@ class TakaRepository(
                 createSessionInternal(id)
                 saved
             }
+            // Clear pending deep-link code only after registration succeeds.
+            sessionStore.clearPendingReferralCode()
             RepoResult.Success(user)
         } catch (e: IllegalArgumentException) {
             RepoResult.Error(e.message ?: "Could not register account.")
@@ -449,15 +465,20 @@ class TakaRepository(
         category: String,
         rewardInput: String,
         proofPrompt: String,
-        isActive: Boolean
+        isActive: Boolean,
+        taskUrlRaw: String = ""
     ): RepoResult<Unit> = withContext(Dispatchers.IO) {
         val cleanTitle = title.trim()
         val cleanDesc = description.trim()
         val cleanReward = Formatters.parseTakaToPaisa(rewardInput)
+        val exactTaskUrl = Formatters.normalizeTaskUrl(taskUrlRaw)
         if (cleanTitle.length < 3) return@withContext RepoResult.Error("Task title is too short.")
         if (cleanDesc.length < 5) return@withContext RepoResult.Error("Add a clear task description.")
         if (cleanReward == null || cleanReward <= 0L) {
             return@withContext RepoResult.Error("Reward must be greater than ৳0.")
+        }
+        if (exactTaskUrl.isNotEmpty() && !Formatters.isSafeWebUrl(exactTaskUrl)) {
+            return@withContext RepoResult.Error("Task URL must be a valid link starting with http:// or https://")
         }
         try {
             db.withTransaction {
@@ -472,6 +493,7 @@ class TakaRepository(
                             category = category.trim().ifEmpty { "Daily" },
                             rewardPaisa = cleanReward,
                             proofPrompt = proofPrompt.trim().ifEmpty { "Enter username, link, or confirmation ID" },
+                            taskUrl = exactTaskUrl,
                             isActive = isActive,
                             createdAt = now,
                             updatedAt = now
@@ -488,6 +510,7 @@ class TakaRepository(
                             category = category.trim().ifEmpty { "Daily" },
                             rewardPaisa = cleanReward,
                             proofPrompt = proofPrompt.trim().ifEmpty { "Enter username, link, or confirmation ID" },
+                            taskUrl = exactTaskUrl,
                             isActive = isActive,
                             updatedAt = now
                         )
@@ -785,6 +808,105 @@ class TakaRepository(
             RepoResult.Success(Unit)
         } catch (e: IllegalArgumentException) {
             RepoResult.Error(e.message ?: "Failed to save settings.")
+        }
+    }
+
+    // ---- ADMIN NOTIFICATION MANAGEMENT ----
+
+    suspend fun publishNotification(
+        adminId: Long,
+        messageRaw: String,
+        isActive: Boolean = true
+    ): RepoResult<Long> = withContext(Dispatchers.IO) {
+        val message = messageRaw.trim()
+        if (message.length < 2) {
+            return@withContext RepoResult.Error("Please enter an announcement message.")
+        }
+        if (message.length > 500) {
+            return@withContext RepoResult.Error("Announcement message must be 500 characters or fewer.")
+        }
+        try {
+            val id = db.withTransaction {
+                requireAdmin(adminId)
+                val now = System.currentTimeMillis()
+                notificationDao.insert(
+                    AdminNotificationEntity(
+                        message = message,
+                        isActive = isActive,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+            }
+            RepoResult.Success(id)
+        } catch (e: IllegalArgumentException) {
+            RepoResult.Error(e.message ?: "Failed to publish notification.")
+        }
+    }
+
+    suspend fun updateNotification(
+        adminId: Long,
+        notificationId: Long,
+        messageRaw: String,
+        isActive: Boolean
+    ): RepoResult<Unit> = withContext(Dispatchers.IO) {
+        val message = messageRaw.trim()
+        if (message.length < 2) {
+            return@withContext RepoResult.Error("Announcement message cannot be empty.")
+        }
+        if (message.length > 500) {
+            return@withContext RepoResult.Error("Announcement message must be 500 characters or fewer.")
+        }
+        try {
+            db.withTransaction {
+                requireAdmin(adminId)
+                val existing = notificationDao.findById(notificationId)
+                    ?: throw IllegalArgumentException("Notification not found.")
+                notificationDao.update(
+                    existing.copy(
+                        message = message,
+                        isActive = isActive,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            RepoResult.Success(Unit)
+        } catch (e: IllegalArgumentException) {
+            RepoResult.Error(e.message ?: "Failed to update notification.")
+        }
+    }
+
+    suspend fun toggleNotificationActive(
+        adminId: Long,
+        notificationId: Long,
+        isActive: Boolean
+    ): RepoResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            db.withTransaction {
+                requireAdmin(adminId)
+                val rows = notificationDao.setActive(notificationId, isActive, System.currentTimeMillis())
+                if (rows == 0) {
+                    throw IllegalArgumentException("Notification not found.")
+                }
+            }
+            RepoResult.Success(Unit)
+        } catch (e: IllegalArgumentException) {
+            RepoResult.Error(e.message ?: "Failed to toggle notification.")
+        }
+    }
+
+    suspend fun deleteNotification(
+        adminId: Long,
+        notificationId: Long
+    ): RepoResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            db.withTransaction {
+                requireAdmin(adminId)
+                notificationDao.deleteById(notificationId)
+            }
+            RepoResult.Success(Unit)
+        } catch (e: IllegalArgumentException) {
+            RepoResult.Error(e.message ?: "Failed to delete notification.")
         }
     }
 

@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Join TAKA Earnings — Referral Invite</title>
+  <style>
+    :root {
+      --pink-primary: #d81b60;
+      --pink-dark: #880e4f;
+      --pink-light: #fce4ec;
+      --surface: #ffffff;
+      --text: #2a1020;
+      --muted: #6d4c5c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(160deg, #fce4ec 0%, #fff5f8 50%, #f8bbd0 100%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--surface);
+      border-radius: 26px;
+      overflow: hidden;
+      box-shadow: 0 18px 42px rgba(136, 14, 79, 0.16);
+      border: 1px solid rgba(216, 27, 96, 0.14);
+    }
+    .hero {
+      background: linear-gradient(135deg, #ec407a, #d81b60 55%, #ad1457);
+      color: #fff;
+      padding: 28px 24px 24px;
+      text-align: center;
+    }
+    .badge {
+      display: inline-block;
+      background: rgba(255, 255, 255, 0.22);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      margin-bottom: 10px;
+    }
+    h1 { margin: 0 0 8px; font-size: 26px; font-weight: 800; }
+    .hero p { margin: 0; font-size: 14px; opacity: 0.94; line-height: 1.45; }
+    .body { padding: 22px 24px 26px; }
+    .code-box {
+      background: var(--pink-light);
+      border: 1px dashed var(--pink-primary);
+      border-radius: 16px;
+      padding: 14px 16px;
+      text-align: center;
+      margin-bottom: 16px;
+    }
+    .code-label { font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+    .code-value { font-size: 24px; font-weight: 900; color: var(--pink-dark); letter-spacing: 1px; word-break: break-all; }
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      min-height: 50px;
+      border-radius: 14px;
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      margin-bottom: 10px;
+      transition: transform 0.12s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary {
+      background: linear-gradient(135deg, #ec407a, #d81b60);
+      color: #fff;
+      box-shadow: 0 8px 18px rgba(216, 27, 96, 0.28);
+    }
+    .btn-secondary {
+      background: #fff;
+      color: var(--pink-primary);
+      border: 1.5px solid var(--pink-primary);
+    }
+    .btn-soft {
+      background: #fce4ec;
+      color: var(--pink-dark);
+    }
+    .steps {
+      margin: 14px 0 0;
+      padding: 14px 16px;
+      background: #fff8fa;
+      border-radius: 14px;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+    .steps strong { color: var(--text); }
+    .status {
+      font-size: 12px;
+      text-align: center;
+      color: var(--pink-dark);
+      min-height: 18px;
+      margin-top: 4px;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <header class="hero">
+      <div class="badge">OFFICIAL INVITE</div>
+      <h1>TAKA Earnings</h1>
+      <p>Complete daily tasks, claim daily bonuses, and withdraw via Mobile Recharge or Nagad.</p>
+    </header>
+    <section class="body">
+      <div class="code-box">
+        <div class="code-label">Your Friend's Referral Code</div>
+        <div class="code-value" id="refCodeText">Loading...</div>
+      </div>
+
+      <a class="btn btn-primary" id="openAppBtn" href="takaearnings://open">Open TAKA Earnings App</a>
+      <button class="btn btn-soft" id="copyCodeBtn" type="button">Copy Referral Code</button>
+      <a class="btn btn-secondary" id="downloadApkBtn" href="https://github.com/kamolsen1982-pixel/taka-earnings/releases/latest" rel="noopener noreferrer">Download Android APK</a>
+
+      <div class="status" id="statusMsg" aria-live="polite"></div>
+
+      <div class="steps">
+        <strong>Already have the app?</strong> Tap <em>Open TAKA Earnings App</em> to jump straight to the Registration Page with your referral code pre-filled.<br /><br />
+        <strong>New user?</strong> Download and install the APK above. Your referral code is saved in this browser so you can copy it or reopen this invite link after installing.
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      var STORAGE_KEY = "taka_pending_referral_code";
+      var APK_FALLBACK_URL = "https://github.com/kamolsen1982-pixel/taka-earnings/releases/latest";
+
+      function sanitizeCode(raw) {
+        if (!raw) return "";
+        var clean = String(raw).trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+        return clean.length >= 4 && clean.length <= 20 ? clean : "";
+      }
+
+      function extractReferralCode() {
+        var params = new URLSearchParams(window.location.search);
+        var fromQuery = sanitizeCode(params.get("ref") || params.get("code") || params.get("referral"));
+        if (fromQuery) return fromQuery;
+
+        var segments = window.location.pathname.split("/").filter(Boolean);
+        for (var i = 0; i < segments.length - 1; i++) {
+          var key = segments[i].toLowerCase();
+          if (key === "ref" || key === "referral") {
+            var fromPath = sanitizeCode(decodeURIComponent(segments[i + 1]));
+            if (fromPath) return fromPath;
+          }
+        }
+        try {
+          return sanitizeCode(localStorage.getItem(STORAGE_KEY));
+        } catch (e) {
+          return "";
+        }
+      }
+
+      var code = extractReferralCode();
+      var codeEl = document.getElementById("refCodeText");
+      var openBtn = document.getElementById("openAppBtn");
+      var copyBtn = document.getElementById("copyCodeBtn");
+      var statusEl = document.getElementById("statusMsg");
+
+      if (code) {
+        try { localStorage.setItem(STORAGE_KEY, code); } catch (e) {}
+        codeEl.textContent = code;
+        var fallbackEncoded = encodeURIComponent(APK_FALLBACK_URL);
+        var isAndroid = /Android/i.test(navigator.userAgent);
+        var deepLink = isAndroid
+          ? "intent://ref/" + encodeURIComponent(code) + "#Intent;scheme=takaearnings;package=com.aistudio.takaearnings.krmxpt;S.browser_fallback_url=" + fallbackEncoded + ";end"
+          : "takaearnings://ref/" + encodeURIComponent(code);
+        openBtn.href = deepLink;
+
+        // Auto-attempt opening the installed app on Android devices
+        if (isAndroid) {
+          setTimeout(function () {
+            window.location.href = deepLink;
+          }, 300);
+        }
+      } else {
+        codeEl.textContent = "NONE";
+        copyBtn.style.display = "none";
+      }
+
+      copyBtn.addEventListener("click", function () {
+        if (!code) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(code).then(function () {
+            statusEl.textContent = "Referral code " + code + " copied!";
+          }).catch(function () {
+            statusEl.textContent = "Please copy code manually: " + code;
+          });
+        } else {
+          statusEl.textContent = "Please copy code manually: " + code;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -201,3 +201,27 @@ interface SettingsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveSettings(settings: AppSettingsEntity)
 }
+
+@Dao
+interface NotificationDao {
+    @Query("SELECT * FROM admin_notifications ORDER BY isActive DESC, updatedAt DESC")
+    fun observeAll(): Flow<List<AdminNotificationEntity>>
+
+    @Query("SELECT * FROM admin_notifications WHERE isActive = 1 ORDER BY updatedAt DESC")
+    fun observeActive(): Flow<List<AdminNotificationEntity>>
+
+    @Query("SELECT * FROM admin_notifications WHERE id = :id LIMIT 1")
+    suspend fun findById(id: Long): AdminNotificationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(notification: AdminNotificationEntity): Long
+
+    @Update
+    suspend fun update(notification: AdminNotificationEntity)
+
+    @Query("UPDATE admin_notifications SET isActive = :isActive, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setActive(id: Long, isActive: Boolean, updatedAt: Long): Int
+
+    @Query("DELETE FROM admin_notifications WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}

@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -61,6 +62,8 @@ import com.example.ui.screens.WithdrawScreen
 import com.example.ui.theme.TakaEarningsTheme
 import com.example.ui.viewmodel.MainDestination
 import com.example.ui.viewmodel.TakaViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 private data class NavTabItem(
     val destination: MainDestination,
@@ -79,19 +82,43 @@ private val primaryTabs = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    private val incomingDeepLink = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureDeepLink(intent)
         setContent {
             TakaEarningsTheme {
-                TakaEarningsApp()
+                val deepLink by incomingDeepLink.asStateFlow().collectAsStateWithLifecycle()
+                TakaEarningsApp(
+                    incomingDeepLink = deepLink,
+                    onDeepLinkConsumed = { incomingDeepLink.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureDeepLink(intent)
+    }
+
+    private fun captureDeepLink(intent: Intent?) {
+        val dataUrl = intent?.dataString
+        if (!dataUrl.isNullOrBlank()) {
+            incomingDeepLink.value = dataUrl
         }
     }
 }
 
 @Composable
-private fun TakaEarningsApp(viewModel: TakaViewModel = viewModel()) {
+private fun TakaEarningsApp(
+    incomingDeepLink: String?,
+    onDeepLinkConsumed: () -> Unit,
+    viewModel: TakaViewModel = viewModel()
+) {
     val isBootstrapping by viewModel.isBootstrapping.collectAsStateWithLifecycle()
     val currentUserId by viewModel.currentUserId.collectAsStateWithLifecycle()
     val authMode by viewModel.authMode.collectAsStateWithLifecycle()
@@ -103,8 +130,15 @@ private fun TakaEarningsApp(viewModel: TakaViewModel = viewModel()) {
     val adminData by viewModel.adminData.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val pendingReferralCode by viewModel.pendingReferralCode.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(incomingDeepLink) {
+        val url = incomingDeepLink ?: return@LaunchedEffect
+        viewModel.handleIncomingDeepLink(url)
+        onDeepLinkConsumed()
+    }
 
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage ?: return@LaunchedEffect
@@ -136,6 +170,7 @@ private fun TakaEarningsApp(viewModel: TakaViewModel = viewModel()) {
                     hasAnyAdmin = hasAnyAdmin,
                     busy = authBusy,
                     errorMessage = authError,
+                    pendingReferralCode = pendingReferralCode,
                     onModeChange = viewModel::setAuthMode,
                     onLogin = viewModel::login,
                     onRegister = viewModel::register,
@@ -155,6 +190,10 @@ private fun TakaEarningsApp(viewModel: TakaViewModel = viewModel()) {
                     onAdjustBalance = viewModel::adjustUserBalance,
                     onSetSuspended = viewModel::setUserSuspended,
                     onUpdateSettings = viewModel::updateSettings,
+                    onPublishNotification = viewModel::publishNotification,
+                    onUpdateNotification = viewModel::updateNotification,
+                    onToggleNotificationActive = viewModel::toggleNotificationActive,
+                    onDeleteNotification = viewModel::deleteNotification,
                     onLogout = viewModel::logout
                 )
             } else {
@@ -255,7 +294,8 @@ private fun MainContentHost(
             MainDestination.TASKS -> TasksScreen(
                 tasks = dashboard.activeTasks,
                 submissionsByTask = dashboard.userSubmissions,
-                onSubmitProof = viewModel::submitTaskProof
+                onSubmitProof = viewModel::submitTaskProof,
+                onMessage = viewModel::postMessage
             )
             MainDestination.WITHDRAW -> WithdrawScreen(
                 data = dashboard,

@@ -87,6 +87,7 @@ data class TaskEntity(
     val category: String,
     val rewardPaisa: Long,
     val proofPrompt: String,
+    val taskUrl: String = "",
     val isActive: Boolean = true,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
@@ -195,6 +196,18 @@ data class AppSettingsEntity(
     val dailyBonusEnabled: Boolean = true,
     val minRechargePaisa: Long = 3000L,         // ৳30
     val minNagadPaisa: Long = 7000L,            // ৳70
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "admin_notifications",
+    indices = [Index(value = ["isActive"]), Index(value = ["updatedAt"])]
+)
+data class AdminNotificationEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val message: String,
+    val isActive: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
 

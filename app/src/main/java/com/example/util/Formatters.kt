@@ -1,5 +1,7 @@
 package com.example.util
 
+import java.net.URI
+import java.net.URLDecoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -9,6 +11,10 @@ object Formatters {
     private val dateKeyFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     private val displayDateTimeFormat = SimpleDateFormat("dd MMM, hh:mm a", Locale.US)
     private val displayDateFormat = SimpleDateFormat("dd MMM yyyy", Locale.US)
+    private val referralCodeRegex = Regex("^[A-Z0-9]{4,20}$")
+
+    const val REFERRAL_HOST = "takaearnings.app"
+    const val REFERRAL_SCHEME = "takaearnings"
 
     fun formatTaka(paisa: Long, showPlus: Boolean = false): String {
         val sign = when {
@@ -57,8 +63,103 @@ object Formatters {
         displayDateFormat.format(Date(ms))
     }
 
+    /**
+     * Preserves the exact original task URL (only trims leading/trailing whitespace) so
+     * referral codes, casing, fragments, and query parameters remain completely intact.
+     */
+    fun normalizeTaskUrl(raw: String): String = raw.trim()
+
+    /**
+     * Strictly allows only http:// or https:// URLs with a valid host to block unsafe schemes
+     * such as javascript:, file:, content:, data:, or intent:.
+     */
+    fun isSafeWebUrl(raw: String): Boolean {
+        val trimmed = normalizeTaskUrl(raw)
+        if (trimmed.isEmpty()) return false
+        if (trimmed.any { it.isWhitespace() }) return false
+        return try {
+            val uri = URI(trimmed)
+            val scheme = uri.scheme?.lowercase(Locale.US) ?: return false
+            if (scheme != "http" && scheme != "https") return false
+            !uri.host.isNullOrBlank()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun sanitizeReferralCode(raw: String?): String? {
+        val cleaned = raw?.trim()?.uppercase(Locale.US) ?: return null
+        return cleaned.takeIf { referralCodeRegex.matches(it) }
+    }
+
+    /**
+     * Extracts and sanitizes a referral code from verified App Links or custom scheme deep links:
+     * - https://takaearnings.app/ref/<CODE>
+     * - https://takaearnings.app/referral?code=<CODE> (or ?ref=<CODE>)
+     * - takaearnings://ref/<CODE>
+     * - takaearnings://open?ref=<CODE> (or ?code=<CODE>)
+     */
+    fun extractReferralCodeFromUrl(rawUrl: String?): String? {
+        val trimmed = rawUrl?.trim() ?: return null
+        if (trimmed.isEmpty()) return null
+        val uri = try {
+            URI(trimmed)
+        } catch (_: Exception) {
+            return null
+        }
+
+        val scheme = uri.scheme?.lowercase(Locale.US) ?: return null
+        val host = uri.host?.lowercase(Locale.US).orEmpty()
+        val pathSegments = uri.rawPath.orEmpty()
+            .split('/')
+            .filter { it.isNotBlank() }
+
+        val isWebReferral = (scheme == "https" || scheme == "http") &&
+            (host == REFERRAL_HOST || host == "www.$REFERRAL_HOST")
+        val isCustomReferral = scheme == REFERRAL_SCHEME && (host == "ref" || host == "open" || host == "register")
+        if (!isWebReferral && !isCustomReferral) return null
+
+        // Check query parameters first (?ref=CODE or ?code=CODE)
+        val rawQuery = uri.rawQuery.orEmpty()
+        if (rawQuery.isNotBlank()) {
+            val params = rawQuery.split('&')
+            for (pair in params) {
+                val eq = pair.indexOf('=')
+                if (eq <= 0) continue
+                val key = decodeQueryComponent(pair.substring(0, eq)).lowercase(Locale.US)
+                if (key == "ref" || key == "code" || key == "referral") {
+                    val value = decodeQueryComponent(pair.substring(eq + 1))
+                    sanitizeReferralCode(value)?.let { return it }
+                }
+            }
+        }
+
+        // Check path segment formats
+        if (isCustomReferral && host == "ref" && pathSegments.isNotEmpty()) {
+            return sanitizeReferralCode(decodeQueryComponent(pathSegments.first()))
+        }
+        if (isWebReferral && pathSegments.size >= 2) {
+            val prefix = pathSegments[0].lowercase(Locale.US)
+            if (prefix == "ref" || prefix == "referral") {
+                return sanitizeReferralCode(decodeQueryComponent(pathSegments[1]))
+            }
+        }
+
+        return null
+    }
+
+    private fun decodeQueryComponent(value: String): String = try {
+        URLDecoder.decode(value, "UTF-8")
+    } catch (_: Exception) {
+        value
+    }
+
     fun buildReferralLink(code: String): String {
-        return "https://takaearnings.app/ref/${code.trim().uppercase(Locale.US)}"
+        return "https://$REFERRAL_HOST/ref/${code.trim().uppercase(Locale.US)}"
+    }
+
+    fun buildCustomSchemeReferralLink(code: String): String {
+        return "$REFERRAL_SCHEME://ref/${code.trim().uppercase(Locale.US)}"
     }
 
     fun isSameDay(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean {

@@ -10,11 +10,13 @@ import com.example.data.local.WithdrawalMethod
 import com.example.data.repository.RepoResult
 import com.example.data.repository.TakaRepository
 import com.example.data.security.PasswordHasher
+import com.example.util.Formatters
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -26,6 +28,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class TakaCoreTest {
     private lateinit var db: TakaDatabase
+    private lateinit var sessionStore: SessionStore
     private lateinit var repo: TakaRepository
 
     @Before
@@ -34,7 +37,9 @@ class TakaCoreTest {
         db = Room.inMemoryDatabaseBuilder(context, TakaDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        repo = TakaRepository(db, SessionStore(context))
+        sessionStore = SessionStore(context)
+        sessionStore.clearPendingReferralCode()
+        repo = TakaRepository(db, sessionStore)
     }
 
     @After
@@ -47,6 +52,48 @@ class TakaCoreTest {
         val hash = PasswordHasher.hash("StrongPass123!")
         assertTrue(PasswordHasher.verify("StrongPass123!", hash))
         assertFalse(PasswordHasher.verify("WrongPass123!", hash))
+    }
+
+    @Test
+    fun taskUrlValidation_preservesQueryParamsAndBlocksUnsafeSchemes() {
+        val exactUrl = "https://partner.example.com/offer?ref=TAKA99&sub_id=AbC123&utm_source=app#top"
+        assertTrue(Formatters.isSafeWebUrl(exactUrl))
+        assertEquals(exactUrl, Formatters.normalizeTaskUrl("  $exactUrl  "))
+        assertTrue(Formatters.isSafeWebUrl("http://example.com/path?a=1"))
+
+        assertFalse(Formatters.isSafeWebUrl("javascript:alert(1)"))
+        assertFalse(Formatters.isSafeWebUrl("file:///etc/passwd"))
+        assertFalse(Formatters.isSafeWebUrl("data:text/html,<script>alert(1)</script>"))
+        assertFalse(Formatters.isSafeWebUrl("intent://scan/#Intent;end"))
+        assertFalse(Formatters.isSafeWebUrl("not-a-url"))
+        assertFalse(Formatters.isSafeWebUrl("https://example.com/has space"))
+    }
+
+    @Test
+    fun referralDeepLinkParser_supportsAppLinksAndCustomScheme() {
+        assertEquals(
+            "TAKA7K3P9Q",
+            Formatters.extractReferralCodeFromUrl("https://takaearnings.app/ref/taka7k3p9q")
+        )
+        assertEquals(
+            "AB12CD34",
+            Formatters.extractReferralCodeFromUrl("https://www.takaearnings.app/referral?code=ab12cd34")
+        )
+        assertEquals(
+            "REF2026X",
+            Formatters.extractReferralCodeFromUrl("https://takaearnings.app/referral?ref=ref2026x&src=wa")
+        )
+        assertEquals(
+            "MYCODE88",
+            Formatters.extractReferralCodeFromUrl("takaearnings://ref/mycode88")
+        )
+        assertEquals(
+            "OPEN9999",
+            Formatters.extractReferralCodeFromUrl("takaearnings://open?code=open9999")
+        )
+        assertNull(Formatters.extractReferralCodeFromUrl("https://evil.example.com/ref/TAKA1234"))
+        assertNull(Formatters.extractReferralCodeFromUrl("https://takaearnings.app/ref/ab"))
+        assertNull(Formatters.extractReferralCodeFromUrl("https://takaearnings.app/ref/bad<script>"))
     }
 
     @Test
@@ -86,14 +133,32 @@ class TakaCoreTest {
         val dupRes = repo.registerUser("Dup User", "01811111111", "pass123", "pass123", "")
         assertTrue(dupRes is RepoResult.Error)
 
-        // 5. Register referred user with u1's code
-        val u2Res = repo.registerUser("Friend Two", "01922222222", "pass123", "pass123", u1.referralCode)
+        // 5. Persist pending referral code across logout/restart, then register referred user
+        repo.savePendingReferralCode(u1.referralCode)
+        repo.logout()
+        assertEquals(u1.referralCode, repo.getPendingReferralCode())
+
+        val u2Res = repo.registerUser("Friend Two", "01922222222", "pass123", "pass123", repo.getPendingReferralCode()!!)
         assertTrue(u2Res is RepoResult.Success)
         val u2 = (u2Res as RepoResult.Success).data
+        assertEquals(u1.id, u2.referredByUserId)
+        assertNull(repo.getPendingReferralCode()) // Cleared after successful registration
 
-        // 6. Create task worth ৳70, submit proof, approve -> credits ৳70 to u2 AND ৳5 commission to u1 ONCE
-        assertTrue(repo.saveTask(admin.id, null, "Big Task", "Test desc", "Do step", "Daily", "70", "Proof", true) is RepoResult.Success)
+        // 6. Task URL validation & exact preservation
+        val unsafeTask = repo.saveTask(
+            admin.id, null, "Bad URL Task", "Desc text", "Do step", "Daily", "10", "Proof", true, "javascript:alert(1)"
+        )
+        assertTrue(unsafeTask is RepoResult.Error)
+
+        val exactOfferUrl = "https://offer.example.com/join?ref=SpecialCase99&utm_campaign=taka"
+        assertTrue(
+            repo.saveTask(
+                admin.id, null, "Big Task", "Test desc", "Do step", "Daily", "70", "Proof", true, exactOfferUrl
+            ) is RepoResult.Success
+        )
         val task = repo.activeTasksFlow.first().first()
+        assertEquals(exactOfferUrl, task.taskUrl)
+
         assertTrue(repo.submitTaskProof(u2.id, task.id, "done-proof-123") is RepoResult.Success)
         val sub = repo.allSubmissionsFlow.first().first()
         assertTrue(repo.reviewSubmission(admin.id, sub.id, true, "OK") is RepoResult.Success)
@@ -115,5 +180,27 @@ class TakaCoreTest {
         val wdId = (wdRes as RepoResult.Success).data
         assertTrue(repo.reviewWithdrawal(admin.id, wdId, false, "Wrong number") is RepoResult.Success)
         assertEquals(7200L, repo.observeUser(u2.id).first()!!.balancePaisa) // Refunded!
+
+        // 9. Admin notification CRUD & authorization checks
+        assertTrue(repo.publishNotification(u1.id, "Hack attempt", true) is RepoResult.Error)
+        val noticeRes = repo.publishNotification(admin.id, "Welcome to TAKA Earnings!", true)
+        assertTrue(noticeRes is RepoResult.Success)
+        val noticeId = (noticeRes as RepoResult.Success).data
+        assertEquals(1, repo.activeNotificationsFlow.first().size)
+
+        // Edit notification
+        assertTrue(repo.updateNotification(admin.id, noticeId, "Bonus event live today!", true) is RepoResult.Success)
+        assertEquals("Bonus event live today!", repo.activeNotificationsFlow.first().first().message)
+
+        // Toggle OFF hides from active flow, stays saved in all flow
+        assertTrue(repo.toggleNotificationActive(u2.id, noticeId, false) is RepoResult.Error)
+        assertTrue(repo.toggleNotificationActive(admin.id, noticeId, false) is RepoResult.Success)
+        assertTrue(repo.activeNotificationsFlow.first().isEmpty())
+        assertEquals(1, repo.allNotificationsFlow.first().size)
+
+        // Delete notification
+        assertTrue(repo.deleteNotification(u1.id, noticeId) is RepoResult.Error)
+        assertTrue(repo.deleteNotification(admin.id, noticeId) is RepoResult.Success)
+        assertTrue(repo.allNotificationsFlow.first().isEmpty())
     }
 }

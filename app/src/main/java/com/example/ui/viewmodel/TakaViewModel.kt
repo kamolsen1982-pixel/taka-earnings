@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.AdminNotificationEntity
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.LeaderboardEntry
 import com.example.data.local.ReferredFriendItem
@@ -64,7 +65,8 @@ data class UserDashboardData(
     val userWithdrawals: List<WithdrawalRequestEntity> = emptyList(),
     val userTransactions: List<TransactionEntity> = emptyList(),
     val referredFriends: List<ReferredFriendItem> = emptyList(),
-    val leaderboard: List<LeaderboardEntry> = emptyList()
+    val leaderboard: List<LeaderboardEntry> = emptyList(),
+    val activeNotifications: List<AdminNotificationEntity> = emptyList()
 )
 
 data class AdminDashboardData(
@@ -73,6 +75,7 @@ data class AdminDashboardData(
     val submissions: List<SubmissionWithDetails> = emptyList(),
     val withdrawals: List<WithdrawalWithUser> = emptyList(),
     val transactions: List<TransactionWithUser> = emptyList(),
+    val notifications: List<AdminNotificationEntity> = emptyList(),
     val totalDailyBonusClaims: Int = 0,
     val totalReferralPaidPaisa: Long = 0L,
     val pendingSubmissionsCount: Int = 0,
@@ -117,6 +120,9 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private val _pendingReferralCode = MutableStateFlow<String?>(repo.getPendingReferralCode())
+    val pendingReferralCode: StateFlow<String?> = _pendingReferralCode.asStateFlow()
 
     val hasAnyAdmin: StateFlow<Boolean> = repo.hasAnyAdminFlow.stateIn(
         viewModelScope,
@@ -246,6 +252,8 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
             referredFriends = refItems,
             leaderboard = board
         )
+    }.combine(repo.activeNotificationsFlow) { dashboard, activeNotices ->
+        dashboard.copy(activeNotifications = activeNotices)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserDashboardData())
 
     val adminData: StateFlow<AdminDashboardData> = combine(
@@ -319,6 +327,12 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
             totalDailyBonusClaims = extra.second,
             totalReferralPaidPaisa = extra.third
         )
+    }.combine(
+        combine(currentUserFlow, repo.allNotificationsFlow) { user, notices ->
+            if (user?.isAdmin == true) notices else emptyList()
+        }
+    ) { adminDash, notices ->
+        adminDash.copy(notifications = notices)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AdminDashboardData())
 
     init {
@@ -327,8 +341,24 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
             if (restored != null) {
                 _currentUserId.value = restored.id
                 _currentDestination.value = if (restored.isAdmin) MainDestination.ADMIN else MainDestination.HOME
+            } else if (_pendingReferralCode.value != null) {
+                // Keep new users redirected to Registration when a referral code was captured before restart.
+                _authMode.value = AuthMode.REGISTER
             }
             _isBootstrapping.value = false
+        }
+    }
+
+    fun handleIncomingDeepLink(rawUrl: String?) {
+        val code = Formatters.extractReferralCodeFromUrl(rawUrl) ?: return
+        repo.savePendingReferralCode(code)
+        _pendingReferralCode.value = code
+        if (_currentUserId.value == null) {
+            _authError.value = null
+            _authMode.value = AuthMode.REGISTER
+            _snackbarMessage.value = "Referral code $code applied! Complete registration to link your invite."
+        } else {
+            _snackbarMessage.value = "Referral link detected ($code). You are already signed in to an account."
         }
     }
 
@@ -395,6 +425,7 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
             _authError.value = null
             when (val res = repo.registerUser(fullName, mobile, password, confirmPassword, referralCode)) {
                 is RepoResult.Success -> {
+                    _pendingReferralCode.value = null
                     _currentUserId.value = res.data.id
                     _backStack.value = emptyList()
                     _currentDestination.value = MainDestination.HOME
@@ -508,6 +539,7 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
         category: String,
         rewardInput: String,
         proofPrompt: String,
+        taskUrl: String,
         isActive: Boolean,
         onSuccess: () -> Unit
     ) {
@@ -523,7 +555,8 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
                     category = category,
                     rewardInput = rewardInput,
                     proofPrompt = proofPrompt,
-                    isActive = isActive
+                    isActive = isActive,
+                    taskUrlRaw = taskUrl
                 )
             ) {
                 is RepoResult.Success -> {
@@ -628,6 +661,54 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
                 )
             ) {
                 is RepoResult.Success -> _snackbarMessage.value = "App settings updated!"
+                is RepoResult.Error -> _snackbarMessage.value = res.message
+            }
+        }
+    }
+
+    fun publishNotification(message: String, isActive: Boolean, onSuccess: () -> Unit) {
+        val adminId = _currentUserId.value ?: return
+        viewModelScope.launch {
+            when (val res = repo.publishNotification(adminId, message, isActive)) {
+                is RepoResult.Success -> {
+                    _snackbarMessage.value = if (isActive) "Notification published live!" else "Notification saved as OFF."
+                    onSuccess()
+                }
+                is RepoResult.Error -> _snackbarMessage.value = res.message
+            }
+        }
+    }
+
+    fun updateNotification(id: Long, message: String, isActive: Boolean, onSuccess: () -> Unit) {
+        val adminId = _currentUserId.value ?: return
+        viewModelScope.launch {
+            when (val res = repo.updateNotification(adminId, id, message, isActive)) {
+                is RepoResult.Success -> {
+                    _snackbarMessage.value = "Notification updated!"
+                    onSuccess()
+                }
+                is RepoResult.Error -> _snackbarMessage.value = res.message
+            }
+        }
+    }
+
+    fun toggleNotificationActive(id: Long, isActive: Boolean) {
+        val adminId = _currentUserId.value ?: return
+        viewModelScope.launch {
+            when (val res = repo.toggleNotificationActive(adminId, id, isActive)) {
+                is RepoResult.Success -> {
+                    _snackbarMessage.value = if (isActive) "Announcement switched ON." else "Announcement switched OFF."
+                }
+                is RepoResult.Error -> _snackbarMessage.value = res.message
+            }
+        }
+    }
+
+    fun deleteNotification(id: Long) {
+        val adminId = _currentUserId.value ?: return
+        viewModelScope.launch {
+            when (val res = repo.deleteNotification(adminId, id)) {
+                is RepoResult.Success -> _snackbarMessage.value = "Notification deleted."
                 is RepoResult.Error -> _snackbarMessage.value = res.message
             }
         }

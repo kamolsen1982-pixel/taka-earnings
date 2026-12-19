@@ -14,11 +14,51 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Verified Android App Links for referral invitations -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="takaearnings.app"
+                    android:pathPrefix="/ref" />
+                <data
+                    android:scheme="https"
+                    android:host="takaearnings.app"
+                    android:pathPrefix="/referral" />
+                <data
+                    android:scheme="https"
+                    android:host="www.takaearnings.app"
+                    android:pathPrefix="/ref" />
+                <data
+                    android:scheme="https"
+                    android:host="www.takaearnings.app"
+                    android:pathPrefix="/referral" />
+            </intent-filter>
+
+            <!-- Custom scheme fallback for direct app opening from landing page / browsers -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="takaearnings"
+                    android:host="ref" />
+                <data
+                    android:scheme="takaearnings"
+                    android:host="open" />
+                <data
+                    android:scheme="takaearnings"
+                    android:host="register" />
             </intent-filter>
         </activity>
     </application>

@@ -22,7 +22,21 @@ class SessionStore(context: Context) {
         prefs.edit { remove(KEY_TOKEN) }
     }
 
+    fun savePendingReferralCode(code: String) {
+        val sanitized = code.trim().uppercase()
+        if (sanitized.isNotEmpty()) {
+            prefs.edit { putString(KEY_PENDING_REFERRAL, sanitized) }
+        }
+    }
+
+    fun getPendingReferralCode(): String? = prefs.getString(KEY_PENDING_REFERRAL, null)
+
+    fun clearPendingReferralCode() {
+        prefs.edit { remove(KEY_PENDING_REFERRAL) }
+    }
+
     companion object {
         private const val KEY_TOKEN = "session_token"
+        private const val KEY_PENDING_REFERRAL = "pending_referral_code"
     }
 }

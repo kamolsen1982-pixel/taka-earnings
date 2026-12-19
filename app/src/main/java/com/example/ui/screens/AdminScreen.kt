@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.SubmissionStatus
@@ -74,6 +76,7 @@ enum class AdminTab(val label: String) {
     TASKS("Tasks"),
     PROOFS("Proofs"),
     PAYOUTS("Withdraws"),
+    NOTIFICATIONS("Notices"),
     USERS("Users"),
     SETTINGS("Settings"),
     LEDGER("Ledger")
@@ -93,6 +96,7 @@ fun AdminScreen(
         category: String,
         rewardInput: String,
         proofPrompt: String,
+        taskUrl: String,
         isActive: Boolean,
         onSuccess: () -> Unit
     ) -> Unit,
@@ -103,6 +107,10 @@ fun AdminScreen(
     onAdjustBalance: (Long, String, Boolean, String, () -> Unit) -> Unit,
     onSetSuspended: (Long, Boolean) -> Unit,
     onUpdateSettings: (String, String, Boolean, String, Boolean, String, String) -> Unit,
+    onPublishNotification: (String, Boolean, () -> Unit) -> Unit,
+    onUpdateNotification: (Long, String, Boolean, () -> Unit) -> Unit,
+    onToggleNotificationActive: (Long, Boolean) -> Unit,
+    onDeleteNotification: (Long) -> Unit,
     onLogout: () -> Unit
 ) {
     var activeTab by rememberSaveable { mutableStateOf(AdminTab.OVERVIEW) }
@@ -230,6 +238,13 @@ fun AdminScreen(
                         withdrawals = data.withdrawals,
                         onReview = onReviewWithdrawal
                     )
+                    AdminTab.NOTIFICATIONS -> AdminNotificationsTab(
+                        notifications = data.notifications,
+                        onPublish = onPublishNotification,
+                        onUpdate = onUpdateNotification,
+                        onToggleActive = onToggleNotificationActive,
+                        onDelete = onDeleteNotification
+                    )
                     AdminTab.USERS -> AdminUsersTab(
                         users = data.users,
                         onAdjustBalance = onAdjustBalance,
@@ -251,8 +266,8 @@ fun AdminScreen(
         TaskEditorDialog(
             initial = editingTask,
             onDismiss = { showTaskDialog = false },
-            onSave = { title, desc, inst, cat, reward, prompt, active ->
-                onSaveTask(editingTask?.id, title, desc, inst, cat, reward, prompt, active) {
+            onSave = { title, desc, inst, cat, reward, prompt, taskUrl, active ->
+                onSaveTask(editingTask?.id, title, desc, inst, cat, reward, prompt, taskUrl, active) {
                     showTaskDialog = false
                 }
             }
@@ -445,6 +460,34 @@ private fun AdminTasksTab(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (task.taskUrl.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Link,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = task.taskUrl,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -614,7 +657,7 @@ private fun AdminProofsTab(
 private fun TaskEditorDialog(
     initial: TaskEntity?,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String, String, Boolean) -> Unit
+    onSave: (String, String, String, String, String, String, String, Boolean) -> Unit
 ) {
     var title by remember { mutableStateOf(initial?.title ?: "") }
     var description by remember { mutableStateOf(initial?.description ?: "") }
@@ -622,6 +665,7 @@ private fun TaskEditorDialog(
     var category by remember { mutableStateOf(initial?.category ?: "Daily") }
     var reward by remember { mutableStateOf(initial?.let { (it.rewardPaisa / 100.0).let { d -> if (d % 1.0 == 0.0) d.toInt().toString() else d.toString() } } ?: "") }
     var proofPrompt by remember { mutableStateOf(initial?.proofPrompt ?: "Enter username, link, or confirmation ID") }
+    var taskUrl by remember { mutableStateOf(initial?.taskUrl ?: "") }
     var isActive by remember { mutableStateOf(initial?.isActive ?: true) }
 
     AlertDialog(
@@ -645,6 +689,17 @@ private fun TaskEditorDialog(
                     label = { Text("Description") },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth().testTag("admin_task_desc_input")
+                )
+                OutlinedTextField(
+                    value = taskUrl,
+                    onValueChange = { taskUrl = it },
+                    label = { Text("Task URL (Optional)") },
+                    placeholder = { Text("https://example.com/offer?ref=ABC") },
+                    leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                    supportingText = { Text("Full link & referral query params are preserved.") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_task_url_input")
                 )
                 OutlinedTextField(
                     value = instructions,
@@ -689,7 +744,7 @@ private fun TaskEditorDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(title, description, instructions, category, reward, proofPrompt, isActive) },
+                onClick = { onSave(title, description, instructions, category, reward, proofPrompt, taskUrl, isActive) },
                 modifier = Modifier.testTag("admin_save_task_button")
             ) {
                 Text(if (initial == null) "Create Task" else "Save Changes")

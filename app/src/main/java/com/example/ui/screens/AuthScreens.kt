@@ -49,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -79,6 +80,7 @@ fun AuthScreen(
     hasAnyAdmin: Boolean,
     busy: Boolean,
     errorMessage: String?,
+    pendingReferralCode: String?,
     onModeChange: (AuthMode) -> Unit,
     onLogin: (mobile: String, password: String, requireAdmin: Boolean) -> Unit,
     onRegister: (fullName: String, mobile: String, password: String, confirm: String, refCode: String) -> Unit,
@@ -213,6 +215,7 @@ fun AuthScreen(
                             AuthMode.REGISTER -> RegisterForm(
                                 busy = busy,
                                 errorMessage = errorMessage,
+                                pendingReferralCode = pendingReferralCode,
                                 onSubmit = onRegister,
                                 onGoLogin = { onModeChange(AuthMode.LOGIN) }
                             )
@@ -370,6 +373,7 @@ private fun ColumnScope.LoginForm(
 private fun RegisterForm(
     busy: Boolean,
     errorMessage: String?,
+    pendingReferralCode: String?,
     onSubmit: (fullName: String, mobile: String, password: String, confirm: String, refCode: String) -> Unit,
     onGoLogin: () -> Unit
 ) {
@@ -377,8 +381,14 @@ private fun RegisterForm(
     var mobile by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var confirmPassword by rememberSaveable { mutableStateOf("") }
-    var referralCode by rememberSaveable { mutableStateOf("") }
+    var referralCode by rememberSaveable { mutableStateOf(pendingReferralCode.orEmpty()) }
     var showPassword by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(pendingReferralCode) {
+        if (!pendingReferralCode.isNullOrBlank()) {
+            referralCode = pendingReferralCode.uppercase()
+        }
+    }
 
     Text(
         text = "Create Account",
@@ -390,6 +400,36 @@ private fun RegisterForm(
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+    if (!pendingReferralCode.isNullOrBlank()) {
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("pending_referral_banner")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CardGiftcard,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Referral code applied: ${pendingReferralCode.uppercase()}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
     Spacer(Modifier.height(16.dp))
 
     AuthTextField(
