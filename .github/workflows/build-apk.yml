@@ -37,36 +37,57 @@ jobs:
             "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0" || true
           fi
 
-      - name: Prepare debug signing keystore
+      - name: Prepare release signing keystore
         run: |
-          if [ -f "debug.keystore.base64" ]; then
-            tr -d '\n\r' < debug.keystore.base64 | base64 -d > debug.keystore
-          elif [ ! -f "debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
+          KS_PATH="$RUNNER_TEMP/my-upload-key.jks"
+          KS_PASS="$(openssl rand -hex 16)"
+          echo "::add-mask::$KS_PASS"
+          keytool -genkeypair \
+            -keystore "$KS_PATH" \
+            -storepass "$KS_PASS" \
+            -alias upload \
+            -keypass "$KS_PASS" \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 3650 \
+            -dname "CN=TAKA Earnings,O=TAKA,C=BD" \
+            -noprompt
+          echo "KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Debug APK
+      - name: Build Release APK
         run: |
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+            ./gradlew :app:assembleRelease --no-daemon --stacktrace
           else
-            gradle :app:assembleDebug --no-daemon --stacktrace
+            gradle :app:assembleRelease --no-daemon --stacktrace
           fi
 
-      - name: Rename APK for easy installation
-        run: cp app/build/outputs/apk/debug/app-debug.apk TAKA-Earnings.apk
+      - name: Sign Release APK with v1, v2 and v3 schemes and verify
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_DIR/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          ZIPALIGN="$(find "$SDK_DIR/build-tools" -name zipalign -type f | sort -V | tail -n 1)"
+          "$ZIPALIGN" -f -P 16 4 app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/aligned.apk" || \
+            "$ZIPALIGN" -f 4 app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/aligned.apk"
+          "$APKSIGNER" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-pass "env:STORE_PASSWORD" \
+            --ks-key-alias upload \
+            --key-pass "env:KEY_PASSWORD" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --min-sdk-version 24 \
+            --out TAKA-Earnings.apk \
+            "$RUNNER_TEMP/aligned.apk"
+          "$APKSIGNER" verify --verbose TAKA-Earnings.apk
+          ls -lh TAKA-Earnings.apk
 
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
@@ -80,6 +101,6 @@ jobs:
         with:
           tag_name: latest-apk
           name: TAKA Earnings APK (Latest)
-          body: Download **TAKA-Earnings.apk** below and tap it on your Android phone to install.
+          body: Download **TAKA-Earnings.apk** below (Release APK, v1+v2+v3 signed, 15 MB) and tap it on your Android phone to install.
           files: TAKA-Earnings.apk
           make_latest: true
